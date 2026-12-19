@@ -123,7 +123,7 @@ def write_manifest(content):
         "# Licence: MIT (the upstream mod's own; see LICENSE and LICENSE-NOTICE.md).\n"
         'id = "xtonesreworked"\n'
         'name = "Xtones Reworked"\n'
-        'version = "1.1.2-1.21.1"\n'
+        'version = "1.1.4-1.21.1"\n'
         'description = "34 tone families of 16 decorative blocks, the xtone tile and the flat lamp"\n'
         'authors = ["TobsenD"]\n'
         'api = "0.2"\n'
@@ -134,7 +134,7 @@ def write_manifest(content):
         "\n"
         "[native]\n"
         'game = "26.3"\n'
-        'horizon = "0a875da91dbb0fdcb7ba8c42c11341aa229af51a"\n'
+        'horizon = "7ec3f5b46c2cd06bff377e8080bffef3e7edff19"\n'
         'mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"\n'
     )
 

@@ -24,26 +24,39 @@
 #      shaped), `agon_block_0` from `#xtonesreworked:agon` + `#c:dyes/white`
 #      (the tag-resolving recipe the `c:` patch exists for) and `flat_lamp`,
 #      while their wrong-ingredient controls leave the result empty;
-#   9. controls: `give`/`setblock` of a made-up id fail.
+#   9. every one of the 34 family base recipes is crafted in a real table and
+#      asserted on its declared id and count with the 8-tile ring consumed, with
+#      a stick-in-the-centre counterfactual per family (`tools/recipe_sweep.py`);
+#   9b. the 18 `_alternate`/`_alternative` recipes are crafted the same way
+#      (same driver, second half);
+#   10. every one of the 256 stonecutting recipes is selected in a real
+#      stonecutter and asserted on its declared result id and count, scrolling
+#      the 16-offer list to reach the offers the 4x3 grid cannot show, taking
+#      one result per family (input consumed), and a `minecraft:stone` input
+#      offering no xtonesreworked recipe (`tools/stonecut_sweep.py`);
+#   11. controls: `give`/`setblock` of a made-up id fail.
 #
 # NEGATIVE=1 runs the same launch and binding phase but asserts that a placed
 # `agon_block_0` reads back as `minecraft:stone`: the run MUST exit 1, which
 # proves the assertions are not vacuous. Its log is kept as evidence.
 #
-# SELFTEST=1 runs the placement phase asserting the pre-slice answer
-# (`facing=north` for both clicks), which the fixed package must not satisfy:
-# the run MUST exit 1 there. That is the counterfactual of phase 3.
+# SELFTEST=1 runs every phase but asserts the pre-slice answers at the placement
+# (`facing=north` for both clicks), at the lamp's off delay (`lit=false` 2 ticks
+# after the signal falls, the template's immediate off), and runs the two recipe
+# sweeps with a deliberately wrong expectation; each must be rejected, and the
+# run MUST exit 1 at the end summary. That is the counterfactual of the
+# placement phase, the off delay and both sweeps.
 #
 # CONTROL=1 launches CONTROL_GAME — the same Nightly without the package — so
 # the first xtonesreworked assertion must fail; the leg ends `EXIT:1`.
 #
 # STATUS (2026-11-21, SDK 0a875da): the package is native, so the game is the
-# launcher's build of it (`ports/tools/launcher-game.sh build xtonesreworked`,
-# no `--dev-mod`); `port-horizon` vars come from `launcher-game.sh env`.
+# launcher's build of it (`ports/tools/gh-slice.sh prepare (hosted) xtonesreworked`,
+# no `--dev-mod`); `port-horizon` vars come from `hosted workflow env (gh-slice.sh)`.
 set -euo pipefail
 
-CLONE=/home/adlf/Desktop/all_the_mods_10_rust_rewrite
-PORT=$CLONE/ports/xtonesreworked
+CLONE=${CLONE:-$PWD}
+PORT=${PORT:-$CLONE}
 E2E_TMP=${E2E_TMP:-/tmp/opencode}
 RES=${RES:-${HORIZON_RES:-/home/adlf/Desktop/horizon/.local/horizon-client/26.3}}
 SOCK=${SOCK:-$E2E_TMP/xtones-e2e.sock}
@@ -52,12 +65,25 @@ SELFTEST=${SELFTEST:-0}
 CONTROL=${CONTROL:-0}
 DEV_MOD=${DEV_MOD:-auto}
 
+# In SELFTEST mode an assertion that MUST fail is recorded instead of aborting,
+# so one run can invert several phases (placement and the two recipe sweeps);
+# the run still ends EXIT:1 with the inversions named.
+selftest_inversions=0
+inverted() {
+    if [ "$SELFTEST" = 1 ]; then
+        echo "SELFTEST-INVERTED: $*"
+        selftest_inversions=$((selftest_inversions + 1))
+    else
+        fail "$*"
+    fi
+}
+
 if [ -z "${CTL:-}" ] || [ -z "${GAME:-}" ]; then
     eval "$("$CLONE/ports/tools/launcher-game.sh" env xtonesreworked)" \
-        || { echo "no launcher export; run ports/tools/launcher-game.sh build xtonesreworked" >&2; exit 1; }
+        || { echo "no launcher export; run ports/tools/gh-slice.sh prepare (hosted) xtonesreworked" >&2; exit 1; }
 fi
 if [ "$CONTROL" = 1 ]; then
-    [ -x "${CONTROL_GAME:-}" ] || { echo "CONTROL=1 needs CONTROL_GAME (launcher-game.sh env)" >&2; exit 1; }
+    [ -x "${CONTROL_GAME:-}" ] || { echo "CONTROL=1 needs CONTROL_GAME (hosted workflow env (gh-slice.sh))" >&2; exit 1; }
     GAME=$CONTROL_GAME
     CTL=$(dirname "$GAME")/horizon-ctl
     [ -x "$CTL" ] || { echo "CONTROL=1 needs the control export's horizon-ctl: $CTL" >&2; exit 1; }
@@ -213,6 +239,39 @@ off_light=$(block_light 20 80 0)
 [ "$off_light" = "0" ] || fail "unlit flat_lamp light is '$off_light', expected 0"
 echo "redstone block -> lit=true/light 15; removed -> lit=false/light 0"
 
+# ------------------------------------------------ flat_lamp off-transition delay
+# Upstream schedules the off change 4 ticks after the signal falls; the
+# `minecraft:redstone_lamp` template is the pin's own class. Measure it: after
+# removing the redstone block, `lit` must still be true 2 ticks later (and the
+# light still 15) and false by tick 5 (light 0). SELFTEST asserts the pre-slice
+# answer (immediate off at tick 2) and records an inversion when it is rejected.
+say "flat_lamp off delay: lit stays true 2 ticks after the signal falls, off by tick 5"
+ctl setblock 20 80 0 "xtonesreworked:flat_lamp[facing=north,lit=false]" >/dev/null
+ctl setblock 21 80 0 minecraft:redstone_block >/dev/null
+ctl wait 5
+assert_prop "$(full_state 20 80 0)" lit true
+ctl setblock 21 80 0 minecraft:air >/dev/null
+ctl wait 2
+lit_2=$(prop "$(full_state 20 80 0)" lit)
+light_2=$(block_light 20 80 0)
+ctl wait 3
+lit_5=$(prop "$(full_state 20 80 0)" lit)
+light_5=$(block_light 20 80 0)
+echo "after removing the block: tick 2 lit=$lit_2 light=$light_2; tick 5 lit=$lit_5 light=$light_5"
+if [ "$SELFTEST" = 1 ]; then
+    echo "SELFTEST: this run asserts the pre-slice answer (lit=false at tick 2, the template's immediate off)"
+    if [ "$lit_2" = false ]; then
+        fail "SELFTEST: the off-delay assertion did not fail (read lit=false at tick 2)"
+    fi
+    inverted "off delay: the immediate-off expectation at tick 2 was rejected (observed lit=$lit_2)"
+else
+    [ "$lit_2" = true ] || fail "flat_lamp is lit=$lit_2 at tick 2; upstream keeps it lit 4 ticks"
+    [ "$lit_5" = false ] || fail "flat_lamp is lit=$lit_5 at tick 5; the scheduled off tick never ran"
+    [ "$light_2" = f ] || fail "light at tick 2 is '$light_2', expected f (still lit)"
+    [ "$light_5" = 0 ] || fail "light at tick 5 is '$light_5', expected 0 (off ran)"
+    echo "off delay: lit=true/light 15 at tick 2, lit=false/light 0 by tick 5"
+fi
+
 say "glaxx glass is transparent to light, stone is not (sealed differential)"
 # A 3x3x3 stone shell around each column leaves exactly one path from the
 # glowstone to the cell above it: through the block under test.
@@ -345,14 +404,16 @@ click_west=$(prop "$(full_state 45 80 22)" facing)
 echo "click the east face of (44,80,22) looking west -> facing=$click_west"
 if [ "$SELFTEST" = 1 ]; then
     echo "SELFTEST: this run asserts the pre-slice answer (facing=north for both clicks); a package that answers the placement must fail it"
-    { [ "$click_north" = north ] && [ "$click_west" = north ]; } \
-        || fail "SELFTEST expected the pre-slice 'north'/'north', read '$click_north'/'$click_west'"
-    fail "SELFTEST: the placement assertion did not fail on a package that answers the click"
+    if [ "$click_north" = north ] && [ "$click_west" = north ]; then
+        fail "SELFTEST: the placement assertion did not fail on a package that answers the click (read north/north)"
+    fi
+    inverted "placement: the pre-slice 'north'/'north' expectation was rejected (observed '$click_north'/'$click_west')"
+else
+    [ "$click_north" = south ] || fail "a north-looking click reads facing=$click_north, expected south"
+    [ "$click_west" = east ] || fail "a west-looking click reads facing=$click_west, expected east"
+    [ "$click_north" != "$click_west" ] || fail "both clicks read facing=$click_north; the placement state did not follow the click"
+    echo "flat_lamp: north-looking click -> facing=south, west-looking click at an east post -> facing=east"
 fi
-[ "$click_north" = south ] || fail "a north-looking click reads facing=$click_north, expected south"
-[ "$click_west" = east ] || fail "a west-looking click reads facing=$click_west, expected east"
-[ "$click_north" != "$click_west" ] || fail "both clicks read facing=$click_north; the placement state did not follow the click"
-echo "flat_lamp: north-looking click -> facing=south, west-looking click at an east post -> facing=east"
 
 # ---------------------------------------------------------------- drops
 say "drops: pickaxe drops a tagged tone block; glaxx is in no mineable tag (jar quirk)"
@@ -424,6 +485,50 @@ ctl command "tp @s 5.5 80 36.5" >/dev/null
 ctl wait 5
 python3 "$PORT/tools/craft_check.py" "$SOCK" "$CTL" 6 80 36 || fail "the crafting-table checks failed"
 ctl command "gamemode creative @s" >/dev/null
+# ------------------------------------------------------- the 34-family sweep
+# The Slice 4 coverage row recorded the remaining recipe instances as verified
+# statically, not crafted. One craft per family, straight from each recipe file,
+# plus a stick-in-the-centre counterfactual for every one of them.
+say "recipe sweep: every one of the 34 family base recipes crafts its declared id and count"
+python3 "$PORT/tools/recipe_sweep.py" "$SOCK" "$CTL" 6 80 36 "$PORT" || fail "the 34-family recipe sweep failed"
+ctl command "gamemode creative @s" >/dev/null
+ctl command "clear @s" >/dev/null
+ctl wait 3
+
+# --------------------------------------- alternate + stonecutting sweeps
+# The 18 _alternate/_alternative crafts share the table sweep above; the 256
+# stonecutting recipes go through a real stonecutter. In SELFTEST mode each
+# runs with a deliberately wrong expectation and must reject it (INVERTED:).
+say "alternate sweep: the 18 _alternate/_alternative recipes craft their declared id and count"
+python3 "$PORT/tools/recipe_sweep.py" --selfcheck "$PORT/data/xtonesreworked/recipe" || fail "the alternate-recipe model check failed"
+if [ "$SELFTEST" = 1 ]; then
+    if out=$(SWEEP_INVERT=1 python3 "$PORT/tools/recipe_sweep.py" "$SOCK" "$CTL" 6 80 36 "$PORT" 2>&1); then
+        fail "SELFTEST: the inverted alternate sweep PASSED; its assertions cannot fail"
+    fi
+    grep -q '^INVERTED:' <<<"$out" || fail "SELFTEST: the alternate sweep failed without naming the rejected expectation"
+    tail -n 2 <<<"$out"
+    inverted "alternate sweep: the deliberately wrong expectation was rejected"
+else
+    python3 "$PORT/tools/recipe_sweep.py" "$SOCK" "$CTL" 6 80 36 "$PORT" || fail "the alternate recipe sweep failed"
+fi
+ctl command "gamemode creative @s" >/dev/null
+ctl command "clear @s" >/dev/null
+ctl wait 3
+
+say "stonecutter sweep: every one of the 256 stonecutting recipes selects its declared result"
+end "setblock 10 79 36 minecraft:stone"
+end "setblock 10 80 36 minecraft:stonecutter"
+if [ "$SELFTEST" = 1 ]; then
+    if out=$(SWEEP_INVERT=1 python3 "$PORT/tools/stonecut_sweep.py" "$SOCK" "$CTL" 10 80 36 "$PORT" 2>&1); then
+        fail "SELFTEST: the inverted stonecutter sweep PASSED; its assertions cannot fail"
+    fi
+    grep -q '^INVERTED:' <<<"$out" || fail "SELFTEST: the stonecutter sweep failed without naming the rejected expectation"
+    tail -n 2 <<<"$out"
+    inverted "stonecutter sweep: the deliberately wrong expectation was rejected"
+else
+    python3 "$PORT/tools/stonecut_sweep.py" "$SOCK" "$CTL" 10 80 36 "$PORT" || fail "the stonecutter sweep failed"
+fi
+ctl command "gamemode creative @s" >/dev/null
 ctl command "clear @s" >/dev/null
 ctl wait 3
 
@@ -457,4 +562,10 @@ mkdir -p "$CLONE/ports/_shared/evidence/xtonesreworked"
 cp "$SCRATCH/xtones-grid.png" "$CLONE/ports/_shared/evidence/xtonesreworked/grid.png"
 echo "no missing model/texture and no refused recipe in the log; screenshot saved (grid.png)"
 
-echo "PASS: 544/544 tone block states bind plus xtone_tile, 6/6 flat_lamp facings and lit=true; flat_lamp follows redstone (lit 15 / off 0); a placed flat_lamp takes facing=south from a north-looking click and facing=east from a west-looking click at an east post (the native placement Part); glaxx passes light while stone stops it; the creative tab lists 546 items and they give; a family block places; a pickaxe drops a tagged tone block while glaxx (in no mineable tag, as the jar ships it) drops nothing; an empty hand drops neither xtone_tile nor vanilla stone; xtone_tile, the #xtonesreworked:agon + #c:dyes/white recipe and flat_lamp craft in a table while their controls stay empty; unknown ids are refused; the log has no missing model, texture or recipe"
+if [ "$SELFTEST" = 1 ]; then
+    # The hosted workflow accepts an inverted leg only when the log carries the
+    # canonical marker; name it here so the leg is read as the inversion it is.
+    fail "SELFTEST: $selftest_inversions inverted assertion(s) failed as required (placement, off delay + the two recipe sweeps) (selftest, must fail); this run exits 1 by design"
+fi
+
+echo "PASS: 544/544 tone block states bind plus xtone_tile, 6/6 flat_lamp facings and lit=true; flat_lamp follows redstone (lit 15 / off 0) and keeps lit for 4 ticks after the signal falls (true at tick 2, off by tick 5); a placed flat_lamp takes facing=south from a north-looking click and facing=east from a west-looking click at an east post (the native placement Part); glaxx passes light while stone stops it; the creative tab lists 546 items and they give; a family block places; a pickaxe drops a tagged tone block while glaxx (in no mineable tag, as the jar ships it) drops nothing; an empty hand drops neither xtone_tile nor vanilla stone; xtone_tile, the #xtonesreworked:agon + #c:dyes/white recipe and flat_lamp craft in a table while their controls stay empty; all 34 family base recipes and all 18 _alternate/_alternative recipes craft their declared id and count with their 8-item ring consumed and a gunpowder counterfactual that stays empty; the stonecutter lists all 16 offers per family, selects each on its declared result (12 in the top view, the 4 past the grid one scroll at a time) and takes one with the input consumed; unknown ids are refused; the log has no missing model, texture or recipe"

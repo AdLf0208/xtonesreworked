@@ -3,7 +3,7 @@
 # Licence: MIT (the upstream mod's own; see LICENSE and LICENSE-NOTICE.md).
 id = "xtonesreworked"
 name = "Xtones Reworked"
-version = "1.1.2-1.21.1"
+version = "1.1.4-1.21.1"
 description = "34 tone families of 16 decorative blocks, the xtone tile and the flat lamp"
 authors = ["TobsenD"]
 api = "0.2"
@@ -14,5 +14,5 @@ homepage = "https://github.com/TobsenD/XTones-Reworked"
 
 [native]
 game = "26.3"
-horizon = "0a875da91dbb0fdcb7ba8c42c11341aa229af51a"
+horizon = "7ec3f5b46c2cd06bff377e8080bffef3e7edff19"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
